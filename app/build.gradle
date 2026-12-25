@@ -1,14 +1,19 @@
 plugins { id 'com.android.application' }
 
-def mainJava = file('src/main/java/com/mtx/manager/MainActivity.java')
-println "=== MTX source check ==="
-fileTree(dir: 'src', include: '**/*.java').each { println "FOUND JAVA: " + it }
-if (!mainJava.exists()) {
-    throw new GradleException("ERROR: MainActivity.java NOT at app/src/main/java/com/mtx/manager/MainActivity.java -- see FOUND JAVA lines above for where it actually is, then recreate it at the exact path.")
+def candidates = []
+rootProject.fileTree(dir: rootProject.projectDir, include: '**/MainActivity.java', excludes: ['**/build/**', '**/.gradle/**']).each { candidates << it }
+println "=== MTX: where is MainActivity.java? ==="
+candidates.each { println "FOUND: " + it }
+if (candidates.isEmpty()) {
+    throw new GradleException("ERROR: MainActivity.java does not exist anywhere. Add file -> Create new file -> name: app/src/main/java/com/mtx/manager/MainActivity.java -> paste the FULL code -> commit.")
 }
-if (mainJava.length() < 1000) {
-    throw new GradleException("ERROR: MainActivity.java too small (" + mainJava.length() + " bytes) - content did not paste. Re-paste the FULL code.")
+def good = candidates.findAll { it.length() >= 1000 }
+if (good.isEmpty()) {
+    throw new GradleException("ERROR: MainActivity.java exists but is EMPTY/too small - the paste failed. Open it, edit, paste the FULL code again.")
 }
+def exact = file('src/main/java/com/mtx/manager/MainActivity.java')
+def chosen = (exact.exists() && exact.length() >= 1000) ? exact : good[0]
+println "USING: " + chosen
 
 android {
     namespace 'com.mtx.manager'
@@ -17,8 +22,13 @@ android {
         applicationId "com.mtx.manager"
         minSdk 21
         targetSdk 34
-        versionCode 3
-        versionName "1.2"
+        versionCode 4
+        versionName "1.3"
+    }
+    sourceSets {
+        main {
+            java.srcDirs = ['src/main/java', chosen.parentFile.absolutePath]
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
