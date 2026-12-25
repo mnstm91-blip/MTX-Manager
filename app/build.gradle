@@ -1,19 +1,148 @@
 plugins { id 'com.android.application' }
 
-def candidates = []
-rootProject.fileTree(dir: rootProject.projectDir, include: '**/MainActivity.java', excludes: ['**/build/**', '**/.gradle/**']).each { candidates << it }
-println "=== MTX: where is MainActivity.java? ==="
-candidates.each { println "FOUND: " + it }
-if (candidates.isEmpty()) {
-    throw new GradleException("ERROR: MainActivity.java does not exist anywhere. Add file -> Create new file -> name: app/src/main/java/com/mtx/manager/MainActivity.java -> paste the FULL code -> commit.")
+def javaSrc = '''
+package com.mtx.manager;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.util.Base64;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+public class MainActivity extends Activity {
+    TextView out; EditText inp;
+    @Override protected void onCreate(Bundle b){
+        super.onCreate(b);
+        try{
+            LinearLayout root=new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            ScrollView sv=new ScrollView(this); sv.addView(root); setContentView(sv);
+            TextView t=new TextView(this); t.setText("MTX Manager 1.4"); t.setTextSize(18); root.addView(t);
+            Button pick=new Button(this); pick.setText("Pick APK");
+            pick.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
+                startActivityForResult(i,42);
+            }});
+            root.addView(pick);
+            inp=new EditText(this); inp.setHint("text / hash"); root.addView(inp);
+            String[][] ops={{"Base64 dec","b64d"},{"Base64 enc","b64e"},{"Hex dec","hexd"},{"Hex enc","hexe"},{"ROT13","rot13"},{"ROT47","rot47"},{"Atbash","atbash"},{"Caesar","caesar"},{"Reverse","rev"},{"Hash ID","hash"},{"URL dec","urld"},{"Auto","auto"}};
+            LinearLayout row=null;
+            for(int i=0;i<ops.length;i++){
+                if(i%3==0){row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);root.addView(row);}
+                Button bt=new Button(this); bt.setTextSize(11); bt.setText(ops[i][0]);
+                final String op=ops[i][1];
+                bt.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                    try{ out.setText(doOp(op,inp.getText().toString())); }catch(Throwable e){ out.setText("ERR "+e); }
+                }});
+                row.addView(bt,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f));
+            }
+            out=new TextView(this); out.setText("result here"); root.addView(out);
+        }catch(Throwable e){ TextView tv=new TextView(this); tv.setText("UI ERR "+e); setContentView(tv); }
+    }
+    static String clean(String s){return s.replace(" ","").replace(String.valueOf((char)10),"").replace(String.valueOf((char)13),"").replace(String.valueOf((char)9),"");}
+    static boolean isHex(String c){if(c.length()==0)return false;for(char ch:c.toCharArray()){if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')||(ch>='A'&&ch<='F')))return false;}return true;}
+    String doOp(String op,String s)throws Exception{
+        if(op.equals("b64e"))return Base64.encodeToString(s.getBytes("UTF-8"),Base64.NO_WRAP);
+        if(op.equals("b64d"))return new String(Base64.decode(s,Base64.DEFAULT),"UTF-8");
+        if(op.equals("hexe")){StringBuilder h=new StringBuilder();for(byte x:s.getBytes("UTF-8"))h.append(String.format("%02x",x));return h.toString();}
+        if(op.equals("hexd")){String c=clean(s);byte[] r=new byte[c.length()/2];for(int i=0;i<r.length;i++)r[i]=(byte)Integer.parseInt(c.substring(i*2,i*2+2),16);return new String(r,"UTF-8");}
+        if(op.equals("urld"))return java.net.URLDecoder.decode(s,"UTF-8");
+        if(op.equals("rot13"))return shift(s,13);
+        if(op.equals("rot47")){StringBuilder r=new StringBuilder();for(char c:s.toCharArray())r.append(c>=33&&c<=126?(char)(33+((c-33+47)%94)):c);return r.toString();}
+        if(op.equals("atbash")){StringBuilder r=new StringBuilder();for(char c:s.toCharArray()){if(c>='A'&&c<='Z')r.append((char)('Z'-(c-'A')));else if(c>='a'&&c<='z')r.append((char)('z'-(c-'a')));else r.append(c);}return r.toString();}
+        if(op.equals("rev"))return new StringBuilder(s).reverse().toString();
+        if(op.equals("caesar")){StringBuilder r=new StringBuilder();for(int k=1;k<26;k++)r.append(k).append(": ").append(shift(s,-k)).append((char)10);return r.toString();}
+        if(op.equals("hash"))return hashId(s.trim());
+        if(op.equals("auto")){StringBuilder r=new StringBuilder();String c=clean(s);
+            try{byte[] d=Base64.decode(c,Base64.DEFAULT);String t=new String(d,"UTF-8");if(printable(t))r.append("base64: ").append(t).append((char)10);}catch(Exception ignored){}
+            if(isHex(c)&&c.length()%2==0&&c.length()>=8){try{String t=doOp("hexd",c);if(printable(t))r.append("hex: ").append(t).append((char)10);}catch(Exception ignored){}}
+            r.append("rot13: ").append(shift(s,13));return r.toString();}
+        return "?";
+    }
+    static String shift(String s,int k){StringBuilder r=new StringBuilder();for(char c:s.toCharArray()){if(c>='A'&&c<='Z')r.append((char)('A'+(((c-'A'+k)%26+26)%26)));else if(c>='a'&&c<='z')r.append((char)('a'+(((c-'a'+k)%26+26)%26)));else r.append(c);}return r.toString();}
+    static boolean printable(String s){if(s.length()==0)return false;int ok=0;for(char c:s.toCharArray())if((c>=32&&c<127)||c==10||c==9)ok++;return ok/(double)s.length()>0.85;}
+    String hashId(String s){
+        String r;
+        if(s.startsWith("$2")&&s.length()>=59)r="bcrypt";
+        else if(s.startsWith("$argon2"))r="Argon2";
+        else if(s.startsWith("$6$"))r="sha512-crypt";
+        else if(s.startsWith("$5$"))r="sha256-crypt";
+        else if(s.startsWith("$1$"))r="md5-crypt";
+        else if(isHex(s)){
+            if(s.length()==32)r="MD5/NTLM";else if(s.length()==40)r="SHA-1";else if(s.length()==56)r="SHA-224";else if(s.length()==64)r="SHA-256";else if(s.length()==96)r="SHA-384";else if(s.length()==128)r="SHA-512";else r="hex unknown";
+        }else return "not a known hash";
+        return "type: "+r+" (one-way, cannot be reversed)";
+    }
+    @Override protected void onActivityResult(int rq,int rs,Intent d){
+        super.onActivityResult(rq,rs,d);
+        if(rq!=42||rs!=RESULT_OK||d==null||d.getData()==null)return;
+        final Uri u=d.getData();
+        out.setText("scanning...");
+        new Thread(new Runnable(){ public void run(){
+            String r; try{ r=scan(u); }catch(Throwable e){ r="ERR "+e; }
+            final String rr=r;
+            runOnUiThread(new Runnable(){ public void run(){ out.setText(rr); } });
+        }}).start();
+    }
+    String scan(Uri u)throws Exception{
+        File f=new File(getCacheDir(),"p.apk");
+        InputStream in=getContentResolver().openInputStream(u);
+        FileOutputStream fo=new FileOutputStream(f);
+        byte[] buf=new byte[65536]; int n;
+        while((n=in.read(buf))>0)fo.write(buf,0,n);
+        fo.close(); in.close();
+        ZipFile z=new ZipFile(f);
+        List<String> dex=new ArrayList<String>(),abi=new ArrayList<String>(),sig=new ArrayList<String>(),pack=new ArrayList<String>(),low=new ArrayList<String>();
+        int count=0;
+        String[][] pk={{"libjiagu","360 Jiagu"},{"libdexhelper","Bangcle"},{"libsecshell","Bangcle"},{"libshella","Tencent Legu"},{"libshellx","Tencent Legu"},{"libexec.so","ijiami"},{"libexecmain.so","ijiami"},{"libmobisec","Alibaba"},{"libsgmain","Alibaba SG"},{"libbaiduprotect","Baidu"},{"libdexprotector","DexProtector"}};
+        Enumeration<? extends ZipEntry> en=z.entries();
+        while(en.hasMoreElements()){
+            ZipEntry e=en.nextElement(); count++;
+            String nm=e.getName(), ln=nm.toLowerCase(Locale.US); low.add(ln);
+            if(nm.endsWith(".dex"))dex.add(nm);
+            if(ln.startsWith("lib/")&&ln.split("/").length>=3){String a=ln.split("/")[1]; if(!abi.contains(a))abi.add(a);}
+            if(ln.startsWith("meta-inf/")&&(ln.endsWith(".rsa")||ln.endsWith(".dsa")||ln.endsWith(".ec")))sig.add(nm);
+            for(String[] p:pk)if(ln.contains(p[0])&&!pack.contains(p[1]))pack.add(p[1]);
+        }
+        StringBuilder R=new StringBuilder("== MTX scan ==\n");
+        R.append("size MB: ").append(String.format(Locale.US,"%.2f",f.length()/1048576.0)).append("\nentries: ").append(count);
+        R.append("\nDEX: ").append(dex.isEmpty()?"-":android.text.TextUtils.join(", ",dex));
+        R.append("\nABI: ").append(abi.isEmpty()?"-":android.text.TextUtils.join(", ",abi));
+        R.append("\nv1 sig: ").append(sig.isEmpty()?"none":android.text.TextUtils.join(", ",sig));
+        R.append("\npackers: ").append(pack.isEmpty()?"none known":android.text.TextUtils.join(", ",pack));
+        R.append("\nengine: ");
+        if(low.toString().contains("libflutter.so"))R.append("Flutter ");
+        if(low.toString().contains("libunity.so"))R.append("Unity ");
+        if(low.toString().contains("index.android.bundle"))R.append("ReactNative ");
+        z.close();
+        return R.toString();
+    }
 }
-def good = candidates.findAll { it.length() >= 1000 }
-if (good.isEmpty()) {
-    throw new GradleException("ERROR: MainActivity.java exists but is EMPTY/too small - the paste failed. Open it, edit, paste the FULL code again.")
+'''
+
+def jdir = file('src/main/java/com/mtx/manager')
+jdir.mkdirs()
+def target = new File(jdir, 'MainActivity.java')
+rootProject.fileTree(dir: rootProject.projectDir, include: '**/MainActivity.java', excludes: ['**/build/**']).each { f ->
+    if (f.absolutePath != target.absolutePath) f.delete()
 }
-def exact = file('src/main/java/com/mtx/manager/MainActivity.java')
-def chosen = (exact.exists() && exact.length() >= 1000) ? exact : good[0]
-println "USING: " + chosen
+target.text = javaSrc
 
 android {
     namespace 'com.mtx.manager'
@@ -22,13 +151,8 @@ android {
         applicationId "com.mtx.manager"
         minSdk 21
         targetSdk 34
-        versionCode 4
-        versionName "1.3"
-    }
-    sourceSets {
-        main {
-            java.srcDirs = ['src/main/java', chosen.parentFile.absolutePath]
-        }
+        versionCode 5
+        versionName "1.4"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
